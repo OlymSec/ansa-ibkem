@@ -1,0 +1,6 @@
+*.o
+*.a
+__pycache__/
+/ansa[12]/ansa*
+!/ansa[12]/*.*
+/ansa[12]/.ansa*

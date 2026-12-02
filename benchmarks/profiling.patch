@@ -1,0 +1,284 @@
+--- a/ansa1/ansa_kem.c
++++ b/ansa1/ansa_kem.c
+@@ -1,3 +1,4 @@
++#include <time.h>
+ /* ****************************** *
+  * ANSA-KEM                      *
+  * ****************************** */
+@@ -187,6 +188,12 @@
+   return (int)offset;
+ }
+ 
++uint64_t phase_ns[4];
++static inline uint64_t tick(void) {
++  struct timespec ts;
++  clock_gettime(CLOCK_MONOTONIC_RAW, &ts);
++  return (uint64_t)ts.tv_sec * 1000000000ULL + ts.tv_nsec;
++}
+ static int ansa1_encrypt_matches_ct(const unsigned char *ct, const int ct_len,
+                                     const int comp, const unsigned char *m,
+                                     const unsigned int m_len,
+@@ -206,8 +213,10 @@
+   if (ansa1_encrypt_to_poly(c, m, m_len, a, h, seed, seed_len) != 0) {
+     return 0;
+   }
++  uint64_t t_cmp = tick();
+   match = ansa1_ciphertext_body_matches_ansa(
+       ct + ANSA1_CIPHERTEXT_CONFIG_BYTES, c, comp);
++  phase_ns[3] += tick() - t_cmp;
+   ansa_clean(c, sizeof(c));
+   return match;
+ }
+@@ -419,6 +428,7 @@
+   if (ct_len == (int)ANSA1_CIPHERTEXT_BYTES_COMPRESSED(ANSA1_L)) {
+     comp = 1;
+   }
++  uint64_t t_unpack = tick();
+   if (comp) {
+     ansa1_ciphertext_body_decode_ansa(
+         c, ct + ANSA1_CIPHERTEXT_CONFIG_BYTES, 1);
+@@ -427,8 +437,13 @@
+         c, ct + ANSA1_CIPHERTEXT_CONFIG_BYTES);
+   }
+ 
++  uint64_t t_decrypt = tick();
++  phase_ns[0] += t_decrypt - t_unpack;
+   ret = ansa1_decrypt(m, ANSA1_MSG_BYTES, c, t);
++  uint64_t t_hash = tick();
++  phase_ns[1] += t_hash - t_decrypt;
+   ansa1_j_fail_hash(bad, z, ct, ct_len);
++  phase_ns[2] += tick() - t_hash;
+   if(z == tz)
+ 	  ansa_clean(tz, sizeof(tz));
+ 
+--- a/ansa1/benchmark/ansa1_ibkem_bench.c
++++ b/ansa1/benchmark/ansa1_ibkem_bench.c
+@@ -294,50 +294,42 @@
+   return 0;
+ }
+ 
+-int main(int argc, char **argv) {
+-  bench_ctx ctx;
+-  bench_result results[BENCH_OP_COUNT] = {
+-      {"KeyGen", {0}},
+-      {"Extraction", {0}},
+-      {"Encapsulation", {0}},
+-      {"Encapsulation with compression", {0}},
+-      {"Decapsulation", {0}},
+-      {"Decapsulation with compression", {0}},
+-  };
+-  int csv_only = (argc > 1 && strcmp(argv[1], "--csv") == 0);
+-  memset(&ctx, 0, sizeof(ctx));
+-
+-  if (!csv_only) {
+-    printf("ANSA1 IBKEM throughput benchmark\n");
+-    print_ansa_params();
+-    printf("All figures are throughput measurements in operations per second (ops); each benchmark run lasts %llu s, and each reported value is the mean over %u repetitions.\n\n",
+-           (unsigned long long)BENCH_SECONDS, BENCH_REPETITIONS);
+-  }
+-
+-  if (setup_fixed_context(&ctx) != 0) {
+-    cleanup_ctx(&ctx);
+-    return 1;
+-  }
+-
+-  if (bench_operation(&results[0], &ctx, NULL, op_keygen) != 0 ||
+-      bench_operation(&results[1], &ctx, NULL, op_extract) != 0 ||
+-      bench_operation(&results[2], &ctx, NULL, op_encap_raw) != 0 ||
+-      bench_operation(&results[3], &ctx, NULL, op_encap_comp) != 0 ||
+-      bench_operation(&results[4], &ctx, prepare_decap_inputs, op_decap_raw) != 0 ||
+-      bench_operation(&results[5], &ctx, prepare_decap_inputs, op_decap_comp) != 0) {
+-    cleanup_ctx(&ctx);
+-    return 1;
+-  }
+-
+-  if (!csv_only) {
+-    uint32_t i;
+-    for (i = 0; i < BENCH_OP_COUNT; i++) {
+-      print_summary(&results[i]);
+-    }
+-    putchar('\n');
+-  }
+-
+-  print_csv_summary(results, BENCH_OP_COUNT);
++/* Appended to the original benchmark instead of its main(). */
++#ifdef PHASE_TIMERS
++extern uint64_t phase_ns[4];
++#endif
++
++int main(void) {
++  static bench_ctx ctx;
++  if (setup_fixed_context(&ctx) || prepare_decap_inputs(&ctx)) return 2;
++  puts("rep,format,total_ns,unpack_ns,decrypt_bch_ns,jfail_ns,compare_ns");
++  for (int rep = -1; rep < 10; ++rep) {
++    for (int order = 0; order < 2; ++order) {
++      int comp = order ^ (rep & 1);
++      const int count = rep < 0 ? DECAP_POOL : 4096;
++#ifdef PHASE_TIMERS
++      memset(phase_ns, 0, sizeof(uint64_t) * 4);
++#endif
++      uint64_t start = monotonic_ns();
++      for (int i = 0; i < count; ++i) {
++        if ((comp ? op_decap_comp(&ctx) : op_decap_raw(&ctx)) != 0) {
++          fprintf(stderr, "shared key check failed, compressed=%d, trial=%d\n", comp, i);
++          return 3;
++        }
++      }
++      uint64_t elapsed = monotonic_ns() - start;
++      if (rep >= 0) {
++        printf("%d,%s,%.3f", rep, comp ? "compressed" : "raw", (double)elapsed/count);
++#ifdef PHASE_TIMERS
++        for (int i = 0; i < 4; ++i) printf(",%.3f", (double)phase_ns[i]/count);
++#else
++        fputs(",,,,", stdout);
++#endif
++        putchar('\n');
++        fflush(stdout);
++      }
++    }
++  }
+   cleanup_ctx(&ctx);
+   return 0;
+ }
+--- a/ansa2/ansa_kem.c
++++ b/ansa2/ansa_kem.c
+@@ -1,3 +1,4 @@
++#include <time.h>
+ /* ****************************** *
+  * ANSA-KEM                      *
+  * ****************************** */
+@@ -152,6 +153,12 @@
+   return (int)offset;
+ }
+ 
++uint64_t phase_ns[4];
++static inline uint64_t tick(void) {
++  struct timespec ts;
++  clock_gettime(CLOCK_MONOTONIC_RAW, &ts);
++  return (uint64_t)ts.tv_sec * 1000000000ULL + ts.tv_nsec;
++}
+ static int ansa2_encrypt_matches_ct(const unsigned char *ct, const int ct_len,
+                                     const int comp, const unsigned char *m,
+                                     const unsigned int m_len,
+@@ -171,8 +178,10 @@
+   if (ansa2_encrypt_to_poly(c, m, m_len, a, h, seed, seed_len) != 0) {
+     return 0;
+   }
++  uint64_t t_cmp = tick();
+   match = ansa2_ciphertext_body_matches_ansa(
+       ct + ANSA2_CIPHERTEXT_CONFIG_BYTES, c, comp);
++  phase_ns[3] += tick() - t_cmp;
+   ansa_clean(c, sizeof(c));
+   return match;
+ }
+@@ -381,6 +390,7 @@
+   if (ct_len == (int)ANSA2_CIPHERTEXT_BYTES_COMPRESSED(ANSA2_L)) {
+     comp = 1;
+   }
++  uint64_t t_unpack = tick();
+   if (comp) {
+     ansa2_ciphertext_body_decode_ansa(
+         c, ct + ANSA2_CIPHERTEXT_CONFIG_BYTES, 1);
+@@ -389,8 +399,13 @@
+         c, ct + ANSA2_CIPHERTEXT_CONFIG_BYTES);
+   }
+ 
++  uint64_t t_decrypt = tick();
++  phase_ns[0] += t_decrypt - t_unpack;
+   ret = ansa2_decrypt(m, ANSA2_MSG_BYTES, c, t);
++  uint64_t t_hash = tick();
++  phase_ns[1] += t_hash - t_decrypt;
+   ansa2_j_fail_hash(bad, z, ct, ct_len);
++  phase_ns[2] += tick() - t_hash;
+   if(z == tz)
+ 	  ansa_clean(tz, sizeof(tz));
+ 
+--- a/ansa2/benchmark/ansa_ibkem_bench.c
++++ b/ansa2/benchmark/ansa_ibkem_bench.c
+@@ -294,50 +294,42 @@
+   return 0;
+ }
+ 
+-int main(int argc, char **argv) {
+-  bench_ctx ctx;
+-  bench_result results[BENCH_OP_COUNT] = {
+-      {"KeyGen", {0}},
+-      {"Extraction", {0}},
+-      {"Encapsulation", {0}},
+-      {"Encapsulation with compression", {0}},
+-      {"Decapsulation", {0}},
+-      {"Decapsulation with compression", {0}},
+-  };
+-  int csv_only = (argc > 1 && strcmp(argv[1], "--csv") == 0);
+-  memset(&ctx, 0, sizeof(ctx));
+-
+-  if (!csv_only) {
+-    printf("ANSA2 IBKEM throughput benchmark\n");
+-    print_ansa_params();
+-    printf("All figures are throughput measurements in operations per second (ops); each benchmark run lasts %llu s, and each reported value is the mean over %u repetitions.\n\n",
+-           (unsigned long long)BENCH_SECONDS, BENCH_REPETITIONS);
+-  }
+-
+-  if (setup_fixed_context(&ctx) != 0) {
+-    cleanup_ctx(&ctx);
+-    return 1;
+-  }
+-
+-  if (bench_operation(&results[0], &ctx, NULL, op_keygen) != 0 ||
+-      bench_operation(&results[1], &ctx, NULL, op_extract) != 0 ||
+-      bench_operation(&results[2], &ctx, NULL, op_encap_raw) != 0 ||
+-      bench_operation(&results[3], &ctx, NULL, op_encap_comp) != 0 ||
+-      bench_operation(&results[4], &ctx, prepare_decap_inputs, op_decap_raw) != 0 ||
+-      bench_operation(&results[5], &ctx, prepare_decap_inputs, op_decap_comp) != 0) {
+-    cleanup_ctx(&ctx);
+-    return 1;
+-  }
+-
+-  if (!csv_only) {
+-    uint32_t i;
+-    for (i = 0; i < BENCH_OP_COUNT; i++) {
+-      print_summary(&results[i]);
+-    }
+-    putchar('\n');
+-  }
+-
+-  print_csv_summary(results, BENCH_OP_COUNT);
++/* Appended to the original benchmark instead of its main(). */
++#ifdef PHASE_TIMERS
++extern uint64_t phase_ns[4];
++#endif
++
++int main(void) {
++  static bench_ctx ctx;
++  if (setup_fixed_context(&ctx) || prepare_decap_inputs(&ctx)) return 2;
++  puts("rep,format,total_ns,unpack_ns,decrypt_bch_ns,jfail_ns,compare_ns");
++  for (int rep = -1; rep < 10; ++rep) {
++    for (int order = 0; order < 2; ++order) {
++      int comp = order ^ (rep & 1);
++      const int count = rep < 0 ? DECAP_POOL : 4096;
++#ifdef PHASE_TIMERS
++      memset(phase_ns, 0, sizeof(uint64_t) * 4);
++#endif
++      uint64_t start = monotonic_ns();
++      for (int i = 0; i < count; ++i) {
++        if ((comp ? op_decap_comp(&ctx) : op_decap_raw(&ctx)) != 0) {
++          fprintf(stderr, "shared key check failed, compressed=%d, trial=%d\n", comp, i);
++          return 3;
++        }
++      }
++      uint64_t elapsed = monotonic_ns() - start;
++      if (rep >= 0) {
++        printf("%d,%s,%.3f", rep, comp ? "compressed" : "raw", (double)elapsed/count);
++#ifdef PHASE_TIMERS
++        for (int i = 0; i < 4; ++i) printf(",%.3f", (double)phase_ns[i]/count);
++#else
++        fputs(",,,,", stdout);
++#endif
++        putchar('\n');
++        fflush(stdout);
++      }
++    }
++  }
+   cleanup_ctx(&ctx);
+   return 0;
+ }

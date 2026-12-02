@@ -1,0 +1,29 @@
+#include "ansa_bch.h"
+#include "ansa1_bch38429_tables.h"
+
+#define ANSA_BCH_T ANSA1_BCH_T
+#define ANSA_BCH_ECC_BITS ANSA1_BCH_ECC_BITS
+#define ANSA_BCH_ECC_BYTES ANSA1_BCH_ECC_BYTES
+#define ANSA_BCH_DATA_BITS ANSA1_BCH_DATA_BITS
+#define ANSA_BCH_DATA_BYTES ANSA1_BCH_DATA_BYTES
+#define ANSA_BCH_CODE_BYTES ANSA1_BCH_CODE_BYTES
+#define ANSA_BCH_PAYLOAD_MAX_BYTES ANSA1_BCH_PAYLOAD_MAX_BYTES
+
+#define ANSA_BCH_TAB_A_POW ansa1_bch_a_pow_tab
+#define ANSA_BCH_TAB_MOD8 ansa1_bch_mod8_tab
+#define ANSA_BCH_TAB_MOD8_BASIS ansa1_bch_mod8_basis_tab
+
+#define ANSA_BCH_FUNC_INIT ansa1_bch_init
+#define ANSA_BCH_FUNC_38429_ENCODE ansa1_bch38429_encode
+#define ANSA_BCH_FUNC_38429_DECODE ansa1_bch38429_decode
+#define ANSA_BCH_FUNC_38429_DECODE_CHECKED ansa1_bch38429_decode_checked
+#define ANSA_BCH_FUNC_38429_HAS_ERROR_CT ansa1_bch38429_has_error_ct
+#define ANSA_BCH_FUNC_38529_ENCODE ansa1_bch38529_encode
+#define ANSA_BCH_FUNC_38529_DECODE ansa1_bch38529_decode
+#define ANSA_BCH_FUNC_38529_HAS_ERROR_CT ansa1_bch38529_has_error_ct
+
+#ifdef ANSA1_BCH_LIGHT_TABLES
+#define ANSA_BCH_LIGHT_TABLES
+#endif
+
+#include "../com_lib/ansa_bch_impl.h"
